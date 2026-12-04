@@ -1,0 +1,19 @@
+{
+  "name": "Piano Trainer",
+  "short_name": "Piano",
+  "description": "Ứng dụng tập vị trí ngón tay và đọc nốt piano cho máy tính bảng",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "theme_color": "#1c2028",
+  "background_color": "#1c2028",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
