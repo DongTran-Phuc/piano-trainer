@@ -145,19 +145,46 @@ export class PianoAudio {
     const ctx = this._ensureContext();
     if (!ctx || this.muted) return;
 
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(isDownbeat ? 1050 : 760, now);
+    const trigger = () => {
+      const now = ctx.currentTime;
 
-    g.gain.setValueAtTime(isDownbeat ? 0.16 : 0.1, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      // Crisp woodblock click with rapid pitch drop so it cuts clearly on tablet speakers
+      const clickOsc = ctx.createOscillator();
+      const clickGain = ctx.createGain();
+      clickOsc.type = 'triangle';
+      const startFreq = isDownbeat ? 1200 : 860;
+      const endFreq = isDownbeat ? 880 : 640;
+      clickOsc.frequency.setValueAtTime(startFreq, now);
+      clickOsc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.028);
 
-    osc.connect(g);
-    g.connect(this.compressor);
-    osc.start(now);
-    osc.stop(now + 0.05);
+      const peak = isDownbeat ? 0.28 : 0.18;
+      clickGain.gain.setValueAtTime(peak, now);
+      clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+
+      clickOsc.connect(clickGain);
+      clickGain.connect(this.compressor);
+      clickOsc.start(now);
+      clickOsc.stop(now + 0.06);
+
+      // Subtle body resonance layer
+      const bodyOsc = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      bodyOsc.type = 'sine';
+      bodyOsc.frequency.setValueAtTime(isDownbeat ? 620 : 480, now);
+      bodyGain.gain.setValueAtTime(isDownbeat ? 0.14 : 0.09, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+      bodyOsc.connect(bodyGain);
+      bodyGain.connect(this.compressor);
+      bodyOsc.start(now);
+      bodyOsc.stop(now + 0.05);
+    };
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(trigger).catch(() => {});
+    } else {
+      trigger();
+    }
   }
 
   playNoteWithDuration(midi, durationSec = 0.5, velocity = 0.78) {

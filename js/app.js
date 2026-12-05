@@ -27,6 +27,9 @@ class PianoTrainerApp {
       labelStyle: 'intl', // 'off' | 'intl' | 'vi'
       span: '1.5', // '1' | '1.5' | '2'
       manualSpan: false,
+      userPanned: false,
+      showPanBar: false,
+      showPracticeSettings: false,
       muted: false,
 
       // Rose curriculum mode
@@ -39,7 +42,7 @@ class PianoTrainerApp {
       roseLessonDone: false,
       roseShowTip: false,
       roseShowKeyHint: true,
-      roseMetronome: true,
+      roseMetronome: false,
       roseBpm: 80,
       demoPlaying: false,
       demoTimerId: null,
@@ -67,7 +70,8 @@ class PianoTrainerApp {
 
     this.keyboard = new PianoKeyboard(document.getElementById('keyboard-container'), {
       onNoteOn: (midi) => this._handleNoteOn(midi),
-      onNoteOff: (midi) => this._handleNoteOff(midi)
+      onNoteOff: (midi) => this._handleNoteOff(midi),
+      onRangeChange: () => this._syncPanBar()
     });
 
     this.els = {
@@ -82,6 +86,17 @@ class PianoTrainerApp {
       fingerGuide: document.getElementById('finger-guide-strip'),
       btnSound: document.getElementById('btn-sound'),
       btnFullscreen: document.getElementById('btn-fullscreen'),
+      btnLabelCycle: document.getElementById('btn-label-cycle'),
+      btnSpanCycle: document.getElementById('btn-span-cycle'),
+      btnTogglePan: document.getElementById('btn-toggle-pan'),
+
+      // Keyboard pan bar
+      keyboardPanBar: document.getElementById('keyboard-pan-bar'),
+      btnKbLeft: document.getElementById('btn-kb-left'),
+      btnKbRight: document.getElementById('btn-kb-right'),
+      kbPanTrack: document.getElementById('kb-pan-track'),
+      kbPanThumb: document.getElementById('kb-pan-thumb'),
+      kbPanActiveZone: document.getElementById('kb-pan-active-zone'),
 
       // Rose meta & modal elements
       lessonMetaBar: document.getElementById('lesson-meta-bar'),
@@ -169,25 +184,42 @@ class PianoTrainerApp {
       });
     });
 
-    document.querySelectorAll('.pill-btn[data-label]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.labelStyle = btn.dataset.label;
-        document.querySelectorAll('.pill-btn[data-label]').forEach((b) => {
-          b.classList.toggle('active', b === btn);
-        });
-        this.keyboard.setLabelStyle(this.state.labelStyle);
-        this._renderStage();
-      });
+    const labelOrder = ['intl', 'vi', 'off'];
+    const labelNames = { intl: 'C D E', vi: 'Đô Rê', off: 'Tắt chữ' };
+    this.els.btnLabelCycle.addEventListener('click', () => {
+      const nextIdx = (labelOrder.indexOf(this.state.labelStyle) + 1) % labelOrder.length;
+      this.state.labelStyle = labelOrder[nextIdx];
+      this.els.btnLabelCycle.textContent = labelNames[this.state.labelStyle];
+      this.keyboard.setLabelStyle(this.state.labelStyle);
+      this._renderStage();
     });
 
-    document.querySelectorAll('.pill-btn[data-span]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.span = btn.dataset.span;
-        this.state.manualSpan = true;
-        this._syncSpanPills();
-        this._applyKeyboardRange();
-      });
+    const spanOrder = ['1', '1.5', '2'];
+    this.els.btnSpanCycle.addEventListener('click', () => {
+      const nextIdx = (spanOrder.indexOf(this.state.span) + 1) % spanOrder.length;
+      this.state.span = spanOrder[nextIdx];
+      this.state.manualSpan = true;
+      this.state.userPanned = false;
+      this._syncSpanPills();
+      this._applyKeyboardRange();
     });
+
+    this.els.btnTogglePan.addEventListener('click', () => {
+      this.state.showPanBar = !this.state.showPanBar;
+      this.els.keyboardPanBar.classList.toggle('hidden', !this.state.showPanBar);
+      this.els.btnTogglePan.classList.toggle('active', this.state.showPanBar);
+      this.els.btnTogglePan.setAttribute('aria-expanded', String(this.state.showPanBar));
+      if (this.state.showPanBar) this._syncPanBar();
+    });
+
+    document.addEventListener('click', (e) => {
+      if (this.state.showPracticeSettings && !e.target.closest('.settings-anchor')) {
+        this.state.showPracticeSettings = false;
+        this._renderModeControls();
+      }
+    });
+
+    this._bindPanControls();
 
     this.els.btnSound.addEventListener('click', () => {
       this.state.muted = !this.state.muted;
@@ -234,16 +266,125 @@ class PianoTrainerApp {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !this.els.curriculumModal.classList.contains('hidden')) {
-        this._closeCurriculumModal();
+      if (e.key === 'Escape') {
+        if (!this.els.curriculumModal.classList.contains('hidden')) {
+          this._closeCurriculumModal();
+        }
+        if (this.state.showPracticeSettings) {
+          this.state.showPracticeSettings = false;
+          this._renderModeControls();
+        }
       }
     });
   }
 
-  _syncSpanPills() {
-    document.querySelectorAll('.pill-btn[data-span]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.span === this.state.span);
+  _bindPanControls() {
+    this.els.btnKbLeft.addEventListener('click', () => {
+      this.state.userPanned = true;
+      this.keyboard.shiftByWhiteKeys(-1);
     });
+
+    this.els.btnKbRight.addEventListener('click', () => {
+      this.state.userPanned = true;
+      this.keyboard.shiftByWhiteKeys(1);
+    });
+
+    const track = this.els.kbPanTrack;
+    const thumb = this.els.kbPanThumb;
+    let draggingPointerId = null;
+    let grabOffsetPx = 0;
+
+    const updateFromClientX = (clientX) => {
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const { totalWhite, visibleWhite } = this.keyboard.getPanMetrics();
+      const thumbWidthPx = (visibleWhite / totalWhite) * rect.width;
+      const maxLeftPx = Math.max(1, rect.width - thumbWidthPx);
+      const rawLeftPx = clientX - rect.left - grabOffsetPx;
+      const clampedLeftPx = Math.max(0, Math.min(maxLeftPx, rawLeftPx));
+      const maxStartIdx = Math.max(0, totalWhite - visibleWhite);
+      const startIdx = Math.round((clampedLeftPx / maxLeftPx) * maxStartIdx);
+      this.state.userPanned = true;
+      this.keyboard.setWindowByStartWhiteIndex(startIdx);
+    };
+
+    track.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      draggingPointerId = e.pointerId;
+      track.setPointerCapture(e.pointerId);
+      thumb.classList.add('dragging');
+
+      const thumbRect = thumb.getBoundingClientRect();
+      if (e.target === thumb || thumb.contains(e.target)) {
+        grabOffsetPx = e.clientX - thumbRect.left;
+      } else {
+        grabOffsetPx = thumbRect.width / 2;
+      }
+      updateFromClientX(e.clientX);
+    });
+
+    track.addEventListener('pointermove', (e) => {
+      if (draggingPointerId !== e.pointerId) return;
+      updateFromClientX(e.clientX);
+    });
+
+    const endDrag = (e) => {
+      if (draggingPointerId !== e.pointerId) return;
+      draggingPointerId = null;
+      thumb.classList.remove('dragging');
+      try {
+        track.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore if already released
+      }
+    };
+
+    track.addEventListener('pointerup', endDrag);
+    track.addEventListener('pointercancel', endDrag);
+  }
+
+  _syncPanBar() {
+    if (!this.els?.kbPanThumb) return;
+    const { totalWhite, startWhiteIdx, visibleWhite, startMidi, endMidi } = this.keyboard.getPanMetrics();
+    const leftPct = (startWhiteIdx / totalWhite) * 100;
+    const widthPct = (visibleWhite / totalWhite) * 100;
+
+    this.els.kbPanThumb.style.left = `${leftPct}%`;
+    this.els.kbPanThumb.style.width = `${widthPct}%`;
+    this.els.kbPanThumb.textContent = `${midiToName(startMidi, 'intl', true)} – ${midiToName(endMidi, 'intl', true)}`;
+
+    this.els.btnKbLeft.disabled = startWhiteIdx <= 0;
+    this.els.btnKbRight.disabled = startWhiteIdx + visibleWhite >= totalWhite;
+
+    // Highlight current lesson's actual note span on the 4-octave pan track
+    const activeZone = this.els.kbPanActiveZone;
+    if (this.state.mode === 'rose' && this.state.roseCompiled?.events?.length) {
+      let minNote = Infinity;
+      let maxNote = -Infinity;
+      for (const evItem of this.state.roseCompiled.events) {
+        for (const note of evItem.notes) {
+          if (note.midi < minNote) minNote = note.midi;
+          if (note.midi > maxNote) maxNote = note.midi;
+        }
+      }
+      if (Number.isFinite(minNote)) {
+        const minIdx = this.keyboard.getWhiteIndexForMidi(minNote);
+        const maxIdx = this.keyboard.getWhiteIndexForMidi(maxNote);
+        const zLeft = (minIdx / totalWhite) * 100;
+        const zWidth = ((maxIdx - minIdx + 1) / totalWhite) * 100;
+        activeZone.style.left = `${zLeft}%`;
+        activeZone.style.width = `${zWidth}%`;
+        activeZone.classList.remove('hidden');
+        return;
+      }
+    }
+    activeZone.classList.add('hidden');
+  }
+
+  _syncSpanPills() {
+    if (this.els.btnSpanCycle) {
+      this.els.btnSpanCycle.textContent = `${this.state.span} quãng`;
+    }
   }
 
   _autoSelectSpanIfNeeded() {
@@ -267,9 +408,22 @@ class PianoTrainerApp {
 
     if (this.state.mode === 'rose' && this.state.roseCompiled) {
       const [minRange, maxRange] = this.state.roseCompiled.keyboardRange;
+
+      // Preserve user's custom horizontal keyboard position if all lesson notes fit
+      if (
+        this.state.userPanned &&
+        minRange >= this.keyboard.startMidi &&
+        maxRange <= this.keyboard.endMidi
+      ) {
+        this.keyboard.setLabelStyle(this.state.labelStyle);
+        this._syncPanBar();
+        return;
+      }
+
       if (!this.state.manualSpan) {
         this.keyboard.setRange(minRange, maxRange);
         this.keyboard.setLabelStyle(this.state.labelStyle);
+        this._syncPanBar();
         return;
       }
 
@@ -283,6 +437,7 @@ class PianoTrainerApp {
       }
       this.keyboard.setRange(startMidi, endMidi);
       this.keyboard.setLabelStyle(this.state.labelStyle);
+      this._syncPanBar();
       return;
     }
 
@@ -313,13 +468,20 @@ class PianoTrainerApp {
 
     this.keyboard.setRange(startMidi, endMidi);
     this.keyboard.setLabelStyle(this.state.labelStyle);
+    this._syncPanBar();
   }
 
   _enterMode(mode) {
     this._stopSpeedTimer();
     this._stopDemoPlayback();
+    if (mode !== 'rose') {
+      this._stopMetronome();
+      this.state.roseMetronome = false;
+    }
     this.state.mode = mode;
     this.state.manualSpan = false;
+    this.state.userPanned = false;
+    this.state.showPracticeSettings = false;
     this.state.streak = 0;
     this.state.hits = 0;
     this.state.attempts = 0;
@@ -379,6 +541,10 @@ class PianoTrainerApp {
     this._applyKeyboardRange();
     this._renderModeControls();
     this._syncLessonMeta();
+
+    if (this.state.roseMetronome) {
+      this._startMetronome(0);
+    }
 
     const firstEv = compiled.events[0];
     if (firstEv && firstEv.notes.length > 1) {
@@ -517,8 +683,8 @@ class PianoTrainerApp {
       const btnPick = document.createElement('button');
       btnPick.type = 'button';
       btnPick.className = 'ctrl-btn rose-primary';
-      btnPick.textContent = `📚 Bài ${lesson.number}/${ROSE_LESSONS.length}`;
-      btnPick.title = 'Chọn bài trong giáo trình Méthode Rose';
+      btnPick.textContent = `📚 ${lesson.number}/${ROSE_LESSONS.length}`;
+      btnPick.title = 'Chọn bài trong giáo trình';
       btnPick.addEventListener('click', () => this._openCurriculumModal());
 
       const btnNext = document.createElement('button');
@@ -535,7 +701,7 @@ class PianoTrainerApp {
       // Hand selector if supported
       if (lesson.supportsHandFilter) {
         mc.appendChild(
-          this._makeControlGroup('Tay', [
+          this._makeControlGroup('', [
             { label: 'Phải', active: handMode === 'rh', onClick: () => this._setRoseHand('rh') },
             { label: 'Trái', active: handMode === 'lh', onClick: () => this._setRoseHand('lh') },
             { label: 'Hai tay', active: handMode === 'both', onClick: () => this._setRoseHand('both') }
@@ -543,62 +709,16 @@ class PianoTrainerApp {
         );
       }
 
-      // Demo & Tempo & Aids group
+      // Compact playback group + settings popover (BPM, Metronome, Key Hint)
       const playGroup = document.createElement('div');
-      playGroup.className = 'control-group';
+      playGroup.className = 'control-group settings-anchor';
 
       const btnDemo = document.createElement('button');
       btnDemo.type = 'button';
       btnDemo.className = `ctrl-btn${this.state.demoPlaying ? ' demo-playing' : ''}`;
-      btnDemo.textContent = this.state.demoPlaying ? '⏹ Dừng' : '▶ Nghe mẫu';
+      btnDemo.textContent = this.state.demoPlaying ? '⏹ Dừng' : '▶ Mẫu';
+      btnDemo.title = 'Nghe đàn mẫu theo đúng nhịp';
       btnDemo.addEventListener('click', () => this._toggleDemoPlayback());
-
-      const tempoSel = document.createElement('select');
-      tempoSel.className = 'ctrl-select';
-      tempoSel.title = 'Tốc độ nghe mẫu (BPM)';
-      for (const bpm of [65, 80, 95, 110]) {
-        const opt = document.createElement('option');
-        opt.value = String(bpm);
-        opt.textContent = `${bpm} BPM`;
-        opt.selected = this.state.roseBpm === bpm;
-        tempoSel.appendChild(opt);
-      }
-      // If lesson has custom defaultBpm not in presets, include it
-      if (![65, 80, 95, 110].includes(this.state.roseBpm)) {
-        const opt = document.createElement('option');
-        opt.value = String(this.state.roseBpm);
-        opt.textContent = `${this.state.roseBpm} BPM`;
-        opt.selected = true;
-        tempoSel.appendChild(opt);
-      }
-      tempoSel.addEventListener('change', () => {
-        this.state.roseBpm = Number(tempoSel.value) || 80;
-        if (this.state.demoPlaying) {
-          this._stopDemoPlayback();
-          this._startDemoPlayback();
-        }
-      });
-
-      const btnMetro = document.createElement('button');
-      btnMetro.type = 'button';
-      btnMetro.className = `ctrl-btn${this.state.roseMetronome ? ' active' : ''}`;
-      btnMetro.textContent = '⏱ Nhịp';
-      btnMetro.title = 'Bật/Tắt tiếng gõ nhịp khi nghe mẫu';
-      btnMetro.addEventListener('click', () => {
-        this.state.roseMetronome = !this.state.roseMetronome;
-        this._renderModeControls();
-      });
-
-      const btnHint = document.createElement('button');
-      btnHint.type = 'button';
-      btnHint.className = `ctrl-btn${this.state.roseShowKeyHint ? ' active' : ''}`;
-      btnHint.textContent = '💡 Gợi ý phím';
-      btnHint.title = 'Đánh dấu phím cần bấm trên bàn phím';
-      btnHint.addEventListener('click', () => {
-        this.state.roseShowKeyHint = !this.state.roseShowKeyHint;
-        this._renderModeControls();
-        this._renderStage();
-      });
 
       const btnRestart = document.createElement('button');
       btnRestart.type = 'button';
@@ -607,29 +727,119 @@ class PianoTrainerApp {
       btnRestart.title = 'Tập lại từ đầu bài';
       btnRestart.addEventListener('click', () => this._startRoseLesson(this.state.roseLessonId, true));
 
-      playGroup.append(btnDemo, tempoSel, btnMetro, btnHint, btnRestart);
+      const btnSettings = document.createElement('button');
+      btnSettings.type = 'button';
+      btnSettings.id = 'btn-practice-settings';
+      btnSettings.className = `ctrl-btn${this.state.showPracticeSettings ? ' active' : ''}${this.state.roseMetronome ? ' metro-on' : ''}`;
+      btnSettings.textContent = this.state.roseMetronome ? '⚙⏱' : '⚙';
+      btnSettings.title = 'Tùy chọn tốc độ BPM, máy gõ nhịp & gợi ý phím';
+      btnSettings.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.state.showPracticeSettings = !this.state.showPracticeSettings;
+        this._renderModeControls();
+      });
+
+      playGroup.append(btnDemo, btnRestart, btnSettings);
+
+      if (this.state.showPracticeSettings) {
+        const popover = document.createElement('div');
+        popover.id = 'practice-settings-popover';
+        popover.className = 'settings-popover';
+        popover.addEventListener('click', (e) => e.stopPropagation());
+
+        // Row 1: Tempo BPM
+        const rowTempo = document.createElement('div');
+        rowTempo.className = 'settings-row';
+        const lblTempo = document.createElement('span');
+        lblTempo.textContent = 'Tốc độ mẫu';
+        const tempoSel = document.createElement('select');
+        tempoSel.className = 'ctrl-select';
+        const presets = [65, 80, 95, 110];
+        if (!presets.includes(this.state.roseBpm)) presets.push(this.state.roseBpm);
+        presets.sort((a, b) => a - b);
+        for (const bpm of presets) {
+          const opt = document.createElement('option');
+          opt.value = String(bpm);
+          opt.textContent = `${bpm} BPM`;
+          opt.selected = this.state.roseBpm === bpm;
+          tempoSel.appendChild(opt);
+        }
+        tempoSel.addEventListener('change', () => {
+          this.state.roseBpm = Number(tempoSel.value) || 80;
+          if (this.state.demoPlaying) {
+            this._stopDemoPlayback();
+            this._startDemoPlayback();
+          } else if (this.state.roseMetronome) {
+            this._startMetronome(0);
+          }
+        });
+        rowTempo.append(lblTempo, tempoSel);
+
+        // Row 2: Metronome
+        const rowMetro = document.createElement('div');
+        rowMetro.className = 'settings-row';
+        const lblMetro = document.createElement('span');
+        lblMetro.textContent = 'Máy gõ nhịp';
+        const btnMetro = document.createElement('button');
+        btnMetro.type = 'button';
+        btnMetro.className = `ctrl-btn${this.state.roseMetronome ? ' active' : ''}`;
+        btnMetro.textContent = this.state.roseMetronome ? '⏱ Đang bật' : '⏱ Đang tắt';
+        btnMetro.addEventListener('click', () => {
+          this.state.roseMetronome = !this.state.roseMetronome;
+          if (this.state.roseMetronome) {
+            const startBeat = this.state.demoPlaying
+              ? (this.state.roseCompiled?.events?.[this.state.roseIdx]?.beat || 0)
+              : 0;
+            this._startMetronome(startBeat);
+          } else {
+            this._stopMetronome();
+          }
+          this._renderModeControls();
+        });
+        rowMetro.append(lblMetro, btnMetro);
+
+        // Row 3: Key hint
+        const rowHint = document.createElement('div');
+        rowHint.className = 'settings-row';
+        const lblHint = document.createElement('span');
+        lblHint.textContent = 'Sáng phím cần bấm';
+        const btnHint = document.createElement('button');
+        btnHint.type = 'button';
+        btnHint.className = `ctrl-btn${this.state.roseShowKeyHint ? ' active' : ''}`;
+        btnHint.textContent = this.state.roseShowKeyHint ? '💡 Đang bật' : '💡 Đang tắt';
+        btnHint.addEventListener('click', () => {
+          this.state.roseShowKeyHint = !this.state.roseShowKeyHint;
+          this._renderModeControls();
+          this._renderStage();
+        });
+        rowHint.append(lblHint, btnHint);
+
+        popover.append(rowTempo, rowMetro, rowHint);
+        playGroup.appendChild(popover);
+      }
+
       mc.appendChild(playGroup);
     } else if (this.state.mode === 'sight') {
       mc.appendChild(
-        this._makeControlGroup('Khóa nhạc', [
+        this._makeControlGroup('', [
           { label: 'Khóa Sol', active: this.state.sightClef === 'treble', onClick: () => this._setSightOption('sightClef', 'treble') },
           { label: 'Khóa Fa', active: this.state.sightClef === 'bass', onClick: () => this._setSightOption('sightClef', 'bass') },
-          { label: 'Cả 2 khóa', active: this.state.sightClef === 'grand', onClick: () => this._setSightOption('sightClef', 'grand') }
+          { label: '2 khóa', active: this.state.sightClef === 'grand', onClick: () => this._setSightOption('sightClef', 'grand') }
         ])
       );
 
       mc.appendChild(
-        this._makeControlGroup('Cấp độ', [
+        this._makeControlGroup('', [
           { label: '5 nốt', active: this.state.sightLevel === 'basic', onClick: () => this._setSightOption('sightLevel', 'basic') },
           { label: '1 quãng', active: this.state.sightLevel === 'octave', onClick: () => this._setSightOption('sightLevel', 'octave') },
-          { label: 'Có dấu #', active: this.state.sightLevel === 'sharps', onClick: () => this._setSightOption('sightLevel', 'sharps') }
+          { label: 'Dấu #', active: this.state.sightLevel === 'sharps', onClick: () => this._setSightOption('sightLevel', 'sharps') }
         ])
       );
 
       mc.appendChild(
-        this._makeControlGroup('Nhịp độ', [
-          { label: 'Chế độ chờ', active: this.state.sightTiming === 'wait', onClick: () => this._setSightOption('sightTiming', 'wait') },
-          { label: 'Đua 60s', active: this.state.sightTiming === 'speed', onClick: () => this._setSightOption('sightTiming', 'speed') }
+        this._makeControlGroup('', [
+          { label: 'Chờ', active: this.state.sightTiming === 'wait', onClick: () => this._setSightOption('sightTiming', 'wait') },
+          { label: '60s', active: this.state.sightTiming === 'speed', onClick: () => this._setSightOption('sightTiming', 'speed') }
         ])
       );
     } else {
@@ -637,7 +847,7 @@ class PianoTrainerApp {
       info.className = 'control-group';
       const span = document.createElement('span');
       span.className = 'control-label';
-      span.textContent = 'Chạm nhiều phím cùng lúc để nghe hợp âm và xem vị trí trên cả 2 khóa';
+      span.textContent = 'Chạm nhiều phím để nghe hợp âm & xem 2 khóa';
       info.appendChild(span);
       mc.appendChild(info);
     }
@@ -646,10 +856,12 @@ class PianoTrainerApp {
   _makeControlGroup(title, buttons) {
     const group = document.createElement('div');
     group.className = 'control-group';
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = title;
-    group.appendChild(lbl);
+    if (title) {
+      const lbl = document.createElement('span');
+      lbl.className = 'control-label';
+      lbl.textContent = title;
+      group.appendChild(lbl);
+    }
 
     for (const b of buttons) {
       const btn = document.createElement('button');
@@ -690,11 +902,31 @@ class PianoTrainerApp {
     }
   }
 
+  _startMetronome(startBeat = 0) {
+    this._stopMetronome();
+    const beatMs = 60000 / (this.state.roseBpm || 80);
+    let beatCount = startBeat;
+    const getBeatsPerBar = () => this.state.roseCompiled?.timeSig?.[0] || 4;
+
+    this.audio.playMetronomeTick(beatCount % getBeatsPerBar() === 0);
+    this.state.metronomeTimerId = setInterval(() => {
+      beatCount += 1;
+      this.audio.playMetronomeTick(beatCount % getBeatsPerBar() === 0);
+    }, beatMs);
+  }
+
+  _stopMetronome() {
+    if (this.state.metronomeTimerId) {
+      clearInterval(this.state.metronomeTimerId);
+      this.state.metronomeTimerId = null;
+    }
+  }
+
   _startDemoPlayback() {
     if (this.state.mode !== 'rose' || !this.state.roseCompiled) return;
     this._stopDemoPlayback();
 
-    const { events, timeSig } = this.state.roseCompiled;
+    const { events } = this.state.roseCompiled;
     if (!events.length) return;
 
     if (this.state.roseIdx >= events.length) {
@@ -709,15 +941,9 @@ class PianoTrainerApp {
 
     const beatMs = 60000 / (this.state.roseBpm || 80);
 
-    // Independent beat metronome synced with demo
+    // Sync beat metronome with demo if enabled
     if (this.state.roseMetronome) {
-      let beatCount = events[this.state.roseIdx]?.beat || 0;
-      this.audio.playMetronomeTick(beatCount % timeSig[0] === 0);
-      this.state.metronomeTimerId = setInterval(() => {
-        if (!this.state.demoPlaying) return;
-        beatCount += 1;
-        this.audio.playMetronomeTick(beatCount % timeSig[0] === 0);
-      }, beatMs);
+      this._startMetronome(events[this.state.roseIdx]?.beat || 0);
     }
 
     const stepNext = () => {
@@ -754,9 +980,8 @@ class PianoTrainerApp {
       clearTimeout(this.state.demoTimerId);
       this.state.demoTimerId = null;
     }
-    if (this.state.metronomeTimerId) {
-      clearInterval(this.state.metronomeTimerId);
-      this.state.metronomeTimerId = null;
+    if (!this.state.roseMetronome) {
+      this._stopMetronome();
     }
     this.audio.stopAllDemoNotes();
     this.state.demoPlaying = false;
@@ -1104,11 +1329,17 @@ class PianoTrainerApp {
   }
 
   _registerServiceWorker() {
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-      });
+    if (!('serviceWorker' in navigator)) return;
+    const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    if (isLocal) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((r) => r.unregister());
+      }).catch(() => {});
+      return;
     }
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
   }
 }
 

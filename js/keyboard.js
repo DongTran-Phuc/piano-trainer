@@ -33,11 +33,17 @@ const PC_LOW_KEY_TO_MIDI = {
   m: 59    // B3
 };
 
+const FULL_WHITE_MIDIS = [];
+for (let m = 36; m <= 84; m++) {
+  if (!isBlackKey(m)) FULL_WHITE_MIDIS.push(m);
+}
+
 export class PianoKeyboard {
-  constructor(container, { onNoteOn, onNoteOff } = {}) {
+  constructor(container, { onNoteOn, onNoteOff, onRangeChange } = {}) {
     this.container = container;
     this.onNoteOn = onNoteOn || (() => {});
     this.onNoteOff = onNoteOff || (() => {});
+    this.onRangeChange = onRangeChange || (() => {});
 
     this.startMidi = 60;
     this.endMidi = 79;
@@ -61,6 +67,59 @@ export class PianoKeyboard {
     this.startMidi = startMidi;
     this.endMidi = endMidi;
     this.render();
+    this.onRangeChange(this.startMidi, this.endMidi);
+  }
+
+  getVisibleWhiteCount() {
+    let count = 0;
+    for (let m = this.startMidi; m <= this.endMidi; m++) {
+      if (!isBlackKey(m)) count += 1;
+    }
+    return Math.max(1, count);
+  }
+
+  getPanMetrics() {
+    const visibleWhite = Math.min(this.getVisibleWhiteCount(), FULL_WHITE_MIDIS.length);
+    let startWhiteIdx = FULL_WHITE_MIDIS.findIndex((m) => m >= this.startMidi);
+    if (startWhiteIdx < 0) startWhiteIdx = 0;
+    const maxStart = Math.max(0, FULL_WHITE_MIDIS.length - visibleWhite);
+    startWhiteIdx = Math.min(startWhiteIdx, maxStart);
+    return {
+      totalWhite: FULL_WHITE_MIDIS.length,
+      startWhiteIdx,
+      visibleWhite,
+      startMidi: this.startMidi,
+      endMidi: this.endMidi,
+      fullMinMidi: FULL_WHITE_MIDIS[0],
+      fullMaxMidi: FULL_WHITE_MIDIS[FULL_WHITE_MIDIS.length - 1]
+    };
+  }
+
+  getWhiteIndexForMidi(midi) {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < FULL_WHITE_MIDIS.length; i++) {
+      const dist = Math.abs(FULL_WHITE_MIDIS[i] - midi);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  setWindowByStartWhiteIndex(whiteIdx) {
+    const visibleWhite = Math.min(this.getVisibleWhiteCount(), FULL_WHITE_MIDIS.length);
+    const maxStart = Math.max(0, FULL_WHITE_MIDIS.length - visibleWhite);
+    const clampedStart = Math.max(0, Math.min(maxStart, Math.round(whiteIdx)));
+    const newStart = FULL_WHITE_MIDIS[clampedStart];
+    const newEnd = FULL_WHITE_MIDIS[clampedStart + visibleWhite - 1];
+    this.setRange(newStart, newEnd);
+  }
+
+  shiftByWhiteKeys(deltaWhite) {
+    const { startWhiteIdx } = this.getPanMetrics();
+    this.setWindowByStartWhiteIndex(startWhiteIdx + deltaWhite);
   }
 
   setLabelStyle(style) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'piano-trainer-v3';
+const CACHE_NAME = 'piano-trainer-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -44,6 +44,11 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('./index.html')))
+      .catch(() =>
+        caches.match(event.request).then((cached) => {
+          if (cached) return cached;
+          return event.request.mode === 'navigate' ? caches.match('./index.html') : Response.error();
+        })
+      )
   );
 });
