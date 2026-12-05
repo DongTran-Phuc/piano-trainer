@@ -112,9 +112,39 @@ export class StaffRenderer {
     parent.appendChild(g);
   }
 
-  _drawNote(parent, { x, yBottom, midi, clef, color, showStem = true, isCurrent = false, badgeText = '', subText = '' }) {
+  _drawTimeSignature(parent, x, yBottom, timeSig = [4, 4]) {
+    const [num, den] = timeSig;
+    const attrs = {
+      x,
+      'text-anchor': 'middle',
+      'font-size': '25',
+      'font-weight': '800',
+      fill: '#1a1d24',
+      'font-family': 'Georgia, "Times New Roman", serif'
+    };
+    parent.appendChild(el('text', { ...attrs, y: yBottom - 2 * this.lineGap - 3 }, [String(num)]));
+    parent.appendChild(el('text', { ...attrs, y: yBottom - 1 }, [String(den)]));
+  }
+
+  _drawNote(parent, {
+    x,
+    yBottom,
+    midi,
+    clef,
+    color,
+    noteDur = 1,
+    showStem = true,
+    isCurrent = false,
+    badgeText = '',
+    badgeSide = 'auto',
+    subText = '',
+    subTextY = null
+  }) {
     const pos = getStaffPosition(midi, clef);
     const y = yBottom - pos.step * this.stepGap;
+    const isHollow = noteDur >= 2;
+    const hasStem = showStem && noteDur < 4;
+    const hasDot = noteDur === 3;
 
     // Ledger lines
     for (const ledgerStep of pos.ledgerLines) {
@@ -151,7 +181,7 @@ export class StaffRenderer {
     }
 
     // Stem (up if below middle line step 4, down if >= step 4)
-    if (showStem) {
+    if (hasStem) {
       const stemDown = pos.step >= 4;
       const sx = stemDown ? x - 8.5 : x + 8.5;
       const sy2 = stemDown ? y + 36 : y - 36;
@@ -168,26 +198,46 @@ export class StaffRenderer {
       );
     }
 
-    // Notehead (tilted oval)
+    // Notehead (tilted oval; hollow for half/dotted-half/whole)
     parent.appendChild(
       el('ellipse', {
         cx: x,
         cy: y,
-        rx: 9.5,
+        rx: noteDur === 4 ? 10.5 : 9.5,
         ry: 6.8,
-        transform: `rotate(-18 ${x} ${y})`,
-        fill: color
+        transform: noteDur === 4 ? '' : `rotate(-18 ${x} ${y})`,
+        fill: isHollow ? '#fcfaf4' : color,
+        stroke: color,
+        'stroke-width': isHollow ? 2.8 : 0
       })
     );
 
-    // Optional finger badge above/below note (never colliding with notehead or subText)
+    // Augmentation dot (for dotted half noteDur === 3)
+    if (hasDot) {
+      const dotY = pos.step % 2 === 0 ? y - 3 : y;
+      parent.appendChild(
+        el('circle', {
+          cx: x + 15,
+          cy: dotY,
+          r: 3,
+          fill: color
+        })
+      );
+    }
+
+    // Optional finger badge above/below note
     if (badgeText) {
-      const by = pos.step >= 4 ? y - 22 : y + 23;
+      let placeAbove;
+      if (badgeSide === 'above') placeAbove = true;
+      else if (badgeSide === 'below') placeAbove = false;
+      else placeAbove = pos.step >= 4;
+
+      const by = placeAbove ? y - 22 : y + 23;
       parent.appendChild(
         el('circle', {
           cx: x,
           cy: by,
-          r: 10.5,
+          r: 10,
           fill: color
         })
       );
@@ -198,7 +248,7 @@ export class StaffRenderer {
             x,
             y: by + 4,
             'text-anchor': 'middle',
-            'font-size': '12',
+            'font-size': '11.5',
             'font-weight': '800',
             fill: '#ffffff',
             'font-family': 'system-ui, sans-serif'
@@ -208,9 +258,9 @@ export class StaffRenderer {
       );
     }
 
-    // Optional note name label below staff (clear of C4/C3 finger badges)
+    // Optional note name label below staff
     if (subText) {
-      const labelY = badgeText ? yBottom + 64 : yBottom + 36;
+      const labelY = subTextY !== null ? subTextY : (badgeText ? yBottom + 64 : yBottom + 36);
       parent.appendChild(
         el(
           'text',
@@ -218,7 +268,7 @@ export class StaffRenderer {
             x,
             y: labelY,
             'text-anchor': 'middle',
-            'font-size': '13',
+            'font-size': '12.5',
             'font-weight': '700',
             fill: color,
             'font-family': 'system-ui, sans-serif'
@@ -351,6 +401,210 @@ export class StaffRenderer {
         badgeText: showFinger && item.finger ? String(item.finger) : '',
         subText
       });
+    });
+
+    this.container.replaceChildren(svg);
+  }
+
+  renderLesson({
+    clefMode = 'treble',
+    timeSig = [4, 4],
+    events = [],
+    currentIndex = 0,
+    satisfiedMidis = new Set(),
+    showFinger = true,
+    showNoteName = false,
+    showCounts = true,
+    labelStyle = 'intl',
+    wrongFlash = false
+  }) {
+    const isGrand = clefMode === 'grand';
+    const width = 900;
+    const height = isGrand ? 352 : 240;
+    const svg = el('svg', {
+      viewBox: `0 0 ${width} ${height}`,
+      preserveAspectRatio: 'xMidYMid meet',
+      role: 'img',
+      'aria-label': 'Khuông nhạc bài học Méthode Rose'
+    });
+
+    const xLeft = 40;
+    const xRight = width - 22;
+    const yTreble = isGrand ? 104 : 122;
+    const yBass = 250;
+
+    // Staff lines + clefs + time signature
+    if (clefMode === 'treble' || isGrand) {
+      this._drawFiveLines(svg, xLeft, xRight, yTreble);
+      this._drawTrebleClef(svg, xLeft + 32, yTreble);
+      this._drawTimeSignature(svg, xLeft + 76, yTreble, timeSig);
+    }
+    if (clefMode === 'bass' || isGrand) {
+      const yB = isGrand ? yBass : yTreble;
+      this._drawFiveLines(svg, xLeft, xRight, yB);
+      this._drawBassClef(svg, xLeft + 32, yB);
+      this._drawTimeSignature(svg, xLeft + 76, yB, timeSig);
+    }
+
+    // Left barline + grand brace
+    const yTopEnd = yTreble - 4 * this.lineGap;
+    const yBotEnd = isGrand ? yBass : yTreble;
+    svg.appendChild(
+      el('line', {
+        x1: xLeft,
+        y1: yTopEnd,
+        x2: xLeft,
+        y2: yBotEnd,
+        stroke: '#1a1d24',
+        'stroke-width': isGrand ? 2.5 : 2.2
+      })
+    );
+
+    if (isGrand) {
+      const yMid = (yTopEnd + yBass) / 2;
+      svg.appendChild(
+        el('path', {
+          d: `M ${xLeft - 5} ${yTopEnd} C ${xLeft - 18} ${yTreble - 12} ${xLeft - 10} ${yMid - 12} ${xLeft - 22} ${yMid} C ${xLeft - 10} ${yMid + 12} ${xLeft - 18} ${yBass - 44} ${xLeft - 5} ${yBass}`,
+          fill: 'none',
+          stroke: '#1a1d24',
+          'stroke-width': 2.6,
+          'stroke-linecap': 'round'
+        })
+      );
+    }
+
+    // Determine a clean measure-aligned window up to 10 events
+    const maxWindow = 10;
+    let windowStart = 0;
+    if (events.length > maxWindow) {
+      const clampedCurrent = Math.min(currentIndex, events.length - 1);
+      const currentMeasure = events[clampedCurrent]?.measureIndex ?? 0;
+
+      // Group event indices by measure
+      const measureStarts = [];
+      let lastM = -1;
+      events.forEach((evItem, idx) => {
+        if (evItem.measureIndex !== lastM) {
+          measureStarts.push({ measureIndex: evItem.measureIndex, idx });
+          lastM = evItem.measureIndex;
+        }
+      });
+
+      // Pick the measure start up to 1 measure before currentMeasure so user sees context
+      const curMIdx = measureStarts.findIndex((m) => m.measureIndex === currentMeasure);
+      const targetMIdx = Math.max(0, curMIdx - 1);
+      windowStart = measureStarts[targetMIdx]?.idx ?? 0;
+
+      // Ensure currentIndex is inside [windowStart, windowStart + maxWindow - 1]
+      if (clampedCurrent >= windowStart + maxWindow - 1) {
+        windowStart = Math.max(0, clampedCurrent - 2);
+      }
+      if (windowStart + maxWindow > events.length) {
+        windowStart = Math.max(0, events.length - maxWindow);
+      }
+    }
+
+    const visible = events.slice(windowStart, windowStart + maxWindow);
+    const hasFinalEvent = windowStart + visible.length >= events.length;
+
+    // End barline (double barline if at end of piece, single if more follows)
+    if (hasFinalEvent) {
+      svg.appendChild(
+        el('line', { x1: xRight - 6, y1: yTopEnd, x2: xRight - 6, y2: yBotEnd, stroke: '#1a1d24', 'stroke-width': 1.5 })
+      );
+      svg.appendChild(
+        el('line', { x1: xRight, y1: yTopEnd, x2: xRight, y2: yBotEnd, stroke: '#1a1d24', 'stroke-width': 3.5 })
+      );
+    } else {
+      svg.appendChild(
+        el('line', { x1: xRight, y1: yTopEnd, x2: xRight, y2: yBotEnd, stroke: '#1a1d24', 'stroke-width': 1.8 })
+      );
+    }
+
+    const noteStartX = xLeft + 118;
+    const noteEndX = xRight - 42;
+    const spacing = visible.length > 1 ? (noteEndX - noteStartX) / (visible.length - 1) : 0;
+
+    visible.forEach((evItem, idx) => {
+      const globalIdx = windowStart + idx;
+      const x = visible.length === 1 ? (noteStartX + noteEndX) / 2 : noteStartX + idx * spacing;
+
+      // Draw measure barline before this event when measureIndex changes
+      if (idx > 0 && evItem.measureIndex !== visible[idx - 1].measureIndex) {
+        const barX = x - spacing / 2;
+        svg.appendChild(
+          el('line', {
+            x1: barX,
+            y1: yTopEnd,
+            x2: barX,
+            y2: yBotEnd,
+            stroke: '#475569',
+            'stroke-width': 1.6
+          })
+        );
+      }
+
+      const isCurrentEv = globalIdx === currentIndex;
+      const isPastEv = globalIdx < currentIndex;
+
+      // Beat count text below bottom staff
+      if (showCounts) {
+        const countStr = evItem.dur > 1
+          ? `${evItem.beat + 1}–${evItem.beat + evItem.dur}`
+          : String(evItem.beat + 1);
+        svg.appendChild(
+          el(
+            'text',
+            {
+              x,
+              y: yBotEnd + 66,
+              'text-anchor': 'middle',
+              'font-size': '11.5',
+              'font-weight': isCurrentEv ? '800' : '600',
+              fill: isCurrentEv ? '#1d4ed8' : '#64748b',
+              'font-family': 'system-ui, sans-serif'
+            },
+            [countStr]
+          )
+        );
+      }
+
+      for (const note of evItem.notes) {
+        let color = '#475569';
+        let isNoteCurrent = false;
+        if (isPastEv) {
+          color = '#16a34a';
+        } else if (isCurrentEv) {
+          if (satisfiedMidis.has(note.midi)) {
+            color = '#16a34a';
+          } else {
+            isNoteCurrent = true;
+            color = wrongFlash ? '#dc2626' : '#2563eb';
+          }
+        }
+
+        const itemClef = note.clef || (clefMode === 'bass' ? 'bass' : 'treble');
+        const yBottom = isGrand ? (itemClef === 'bass' ? yBass : yTreble) : yTreble;
+        const badgeSide = isGrand ? (itemClef === 'treble' ? 'above' : 'below') : 'auto';
+        const subText =
+          showNoteName && labelStyle !== 'off'
+            ? midiToName(note.midi, labelStyle, false)
+            : '';
+
+        this._drawNote(svg, {
+          x,
+          yBottom,
+          midi: note.midi,
+          clef: itemClef,
+          color,
+          noteDur: note.noteDur || 1,
+          isCurrent: isNoteCurrent,
+          badgeText: showFinger && note.finger ? String(note.finger) : '',
+          badgeSide,
+          subText: isGrand && itemClef === 'treble' ? '' : subText,
+          subTextY: yBotEnd + 86
+        });
+      }
     });
 
     this.container.replaceChildren(svg);

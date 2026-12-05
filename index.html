@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#1c2028" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>Piano Trainer — Tập ngón &amp; Đọc nốt</title>
+  <title>Méthode Rose — Học Piano theo Giáo trình</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="stylesheet" href="./styles.css" />
@@ -20,12 +20,12 @@
     <header class="topbar">
       <div class="brand">
         <span class="brand-dot"></span>
-        <span class="brand-title">Piano Trainer</span>
+        <span class="brand-title">Méthode Rose</span>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Chế độ tập luyện">
-        <button class="tab-btn active" data-mode="finger" role="tab" aria-selected="true">
-          Vị trí ngón
+        <button class="tab-btn active" data-mode="rose" role="tab" aria-selected="true">
+          Giáo trình Rose
         </button>
         <button class="tab-btn" data-mode="sight" role="tab" aria-selected="false">
           Nhìn nốt
@@ -74,7 +74,7 @@
           </div>
           <div class="stat-chip" id="stat-extra-chip">
             <span class="stat-label" id="stat-extra-label">Tiến độ</span>
-            <strong id="stat-extra-value">0/5</strong>
+            <strong id="stat-extra-value">1/20</strong>
           </div>
           <button id="btn-reset-weak" class="reset-weak-btn hidden" type="button" title="Xóa dữ liệu nốt hay sai">
             Xóa nốt yếu
@@ -84,6 +84,25 @@
 
       <!-- Warm Paper Staff Card -->
       <section class="staff-card" aria-label="Khuông nhạc">
+        <!-- Lesson Meta Bar (Rose Mode) -->
+        <div id="lesson-meta-bar" class="lesson-meta-bar hidden">
+          <div class="lesson-meta-left">
+            <span id="lesson-page-badge" class="lesson-page-badge">Trang 4</span>
+            <strong id="lesson-title" class="lesson-title">Nhận biết các phím trắng</strong>
+            <span id="lesson-subtitle" class="lesson-subtitle"></span>
+          </div>
+          <div class="lesson-meta-actions">
+            <button id="btn-next-lesson-inline" class="next-lesson-pill hidden" type="button">
+              Bài tiếp theo →
+            </button>
+            <button id="btn-toggle-tip" class="tip-toggle-btn" type="button" aria-expanded="false">
+              ? Hướng dẫn
+            </button>
+          </div>
+        </div>
+
+        <div id="lesson-tip-box" class="lesson-tip-box hidden"></div>
+
         <div class="staff-header">
           <div id="feedback-banner" class="feedback-banner neutral">
             Đặt ngón tay lên phím và chạm nốt được đánh dấu
@@ -102,6 +121,20 @@
       <div class="felt-rail"></div>
       <div id="keyboard-container" class="keyboard-container"></div>
     </section>
+  </div>
+
+  <!-- Curriculum Picker Modal -->
+  <div id="curriculum-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="curriculum-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="curriculum-modal-title">Giáo trình Méthode Rose — Quyển 1 (Trang 4–25)</h2>
+          <p id="curriculum-progress-text" class="modal-subtitle">Đã hoàn thành 0/26 bài</p>
+        </div>
+        <button id="btn-close-curriculum" class="icon-btn" type="button" aria-label="Đóng danh sách bài học">✕</button>
+      </div>
+      <div id="curriculum-list" class="curriculum-list"></div>
+    </div>
   </div>
 
   <!-- Portrait Orientation Hint Overlay -->

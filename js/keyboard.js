@@ -20,6 +20,19 @@ const PC_KEY_TO_OFFSET = {
   ';': 16
 };
 
+const PC_LOW_KEY_TO_MIDI = {
+  ',': 43, // G2
+  '.': 45, // A2
+  '/': 47, // B2
+  z: 48,   // C3
+  x: 50,   // D3
+  c: 52,   // E3
+  v: 53,   // F3
+  b: 55,   // G3
+  n: 57,   // A3
+  m: 59    // B3
+};
+
 export class PianoKeyboard {
   constructor(container, { onNoteOn, onNoteOff } = {}) {
     this.container = container;
@@ -293,8 +306,14 @@ export class PianoKeyboard {
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       const k = e.key.toLowerCase();
-      if (!(k in PC_KEY_TO_OFFSET)) return;
-      const midi = 60 + PC_KEY_TO_OFFSET[k];
+      let midi = null;
+      if (k in PC_KEY_TO_OFFSET) {
+        midi = 60 + PC_KEY_TO_OFFSET[k];
+      } else if (k in PC_LOW_KEY_TO_MIDI) {
+        midi = PC_LOW_KEY_TO_MIDI[k];
+      } else {
+        return;
+      }
       if (midi < this.startMidi || midi > this.endMidi) return;
       this.activePcKeys.set(k, midi);
       this._pressMidi(midi);

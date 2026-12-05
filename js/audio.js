@@ -6,6 +6,7 @@ export class PianoAudio {
     this.masterGain = null;
     this.compressor = null;
     this.activeVoices = new Map();
+    this.demoReleaseTimers = new Map();
     this.muted = false;
   }
 
@@ -44,6 +45,12 @@ export class PianoAudio {
   noteOn(midi, velocity = 0.85) {
     const ctx = this._ensureContext();
     if (!ctx || this.muted) return;
+
+    const pendingTimer = this.demoReleaseTimers.get(midi);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      this.demoReleaseTimers.delete(midi);
+    }
 
     this.noteOff(midi);
 
@@ -132,5 +139,42 @@ export class PianoAudio {
     g.connect(this.compressor);
     osc.start(now);
     osc.stop(now + 0.15);
+  }
+
+  playMetronomeTick(isDownbeat = false) {
+    const ctx = this._ensureContext();
+    if (!ctx || this.muted) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isDownbeat ? 1050 : 760, now);
+
+    g.gain.setValueAtTime(isDownbeat ? 0.16 : 0.1, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+    osc.connect(g);
+    g.connect(this.compressor);
+    osc.start(now);
+    osc.stop(now + 0.05);
+  }
+
+  playNoteWithDuration(midi, durationSec = 0.5, velocity = 0.78) {
+    this.noteOn(midi, velocity);
+    const holdMs = Math.max(80, Math.round(durationSec * 900));
+    const timer = setTimeout(() => {
+      this.demoReleaseTimers.delete(midi);
+      this.noteOff(midi);
+    }, holdMs);
+    this.demoReleaseTimers.set(midi, timer);
+  }
+
+  stopAllDemoNotes() {
+    for (const [midi, timer] of this.demoReleaseTimers.entries()) {
+      clearTimeout(timer);
+      this.demoReleaseTimers.delete(midi);
+      this.noteOff(midi);
+    }
   }
 }

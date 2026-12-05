@@ -1,4 +1,4 @@
-const CACHE_NAME = 'piano-trainer-v2';
+const CACHE_NAME = 'piano-trainer-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS = [
   './manifest.webmanifest',
   './icon.svg',
   './js/music.js',
+  './js/rose-curriculum.js',
   './js/audio.js',
   './js/staff.js',
   './js/keyboard.js',
